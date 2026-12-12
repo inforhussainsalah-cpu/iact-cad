@@ -556,4 +556,408 @@ function selectAt(pt) {
     if (e.type === 'line' || e.type === 'dim') {
       if (distToSeg(pt, { x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }) < tol) { found = e.id; break; }
     } else if (e.type === 'rect') {
-      const c = [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y1 }, { x: e.x2, y: e.y
+            const c = [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y1 }, { x: e.x2, y: e.y2 }, { x: e.x1, y: e.y2 }];
+      for (let j = 0; j < 4; j++) {
+        if (distToSeg(pt, c[j], c[(j + 1) % 4]) < tol) { found = e.id; break; }
+      }
+      if (found) break;
+    } else if (e.type === 'circle' || e.type === 'arc') {
+      const d = Math.abs(Math.hypot(pt.x - e.cx, pt.y - e.cy) - e.r);
+      if (d < tol || Math.hypot(pt.x - e.cx, pt.y - e.cy) < tol) { found = e.id; break; }
+    } else if (e.type === 'pline') {
+      for (let j = 1; j < e.pts.length; j++) {
+        if (distToSeg(pt, e.pts[j - 1], e.pts[j]) < tol) { found = e.id; break; }
+      }
+      if (found) break;
+    } else if (e.type === 'text') {
+      if (Math.hypot(pt.x - e.x, pt.y - e.y) < tol * 1.5) { found = e.id; break; }
+    }
+  }
+  state.selectedId = found;
+  toast(found ? 'ހޮވިއްޖެ — ތަން ބަދަލުކުރުން، ކޮޕީ، ފާރު ބޯމިން ނުވަތަ ފޮހެލުން ބޭނުންކުރެވޭނެ' : 'އެއްވެސް އެއްޗެއް ނުހޮވޭ');
+  render();
+}
+
+function distToSeg(p, a, b) {
+  const l2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2;
+  if (l2 === 0) return Math.hypot(p.x - a.x, p.y - a.y);
+  let t = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / l2;
+  t = Math.max(0, Math.min(1, t));
+  return Math.hypot(p.x - (a.x + t * (b.x - a.x)), p.y - (a.y + t * (b.y - a.y)));
+}
+
+function offsetSelected() {
+  if (!state.selectedId) { toast('ފުރަތަމަ "ހޮވާ" ބަޓަންއިން އެއްޗެއް ހޮއްވަވާ'); return; }
+  const d = parseFloat(prompt(`ފާރުގެ ބޯމިން ނުވަތަ ދުރުމިން ޖައްސަވާ (${unitDv()}):`, '0.5'));
+  if (isNaN(d) || d === 0) return;
+  const e = state.entities.find(x => x.id === state.selectedId);
+  if (!e) return;
+  pushUndo();
+  const c = JSON.parse(JSON.stringify(e));
+  c.id = Date.now();
+  if (c.type === 'circle' || c.type === 'arc') c.r = Math.max(0.1, c.r + d);
+  else if (c.type === 'rect') {
+    const minX = Math.min(c.x1, c.x2) - d, maxX = Math.max(c.x1, c.x2) + d;
+    const minY = Math.min(c.y1, c.y2) - d, maxY = Math.max(c.y1, c.y2) + d;
+    c.x1 = minX; c.y1 = minY; c.x2 = maxX; c.y2 = maxY;
+  } else if (c.type === 'line') {
+    const ang = Math.atan2(c.y2 - c.y1, c.x2 - c.x1) + Math.PI / 2;
+    c.x1 += d * Math.cos(ang); c.y1 += d * Math.sin(ang);
+    c.x2 += d * Math.cos(ang); c.y2 += d * Math.sin(ang);
+  }
+  state.entities.push(c);
+  saveLocal();
+  render();
+  toast('ފާރު ބޯމިން އެޅިއްޖެ');
+}
+
+function deleteSelected() {
+  if (!state.selectedId) { toast('ފޮހެލަން އެއްޗެއް ހޮއްވަވާ'); return; }
+  pushUndo();
+  state.entities = state.entities.filter(e => e.id !== state.selectedId);
+  state.selectedId = null;
+  saveLocal();
+  render();
+  toast('ފޮހެލެވިއްޖެ');
+}
+
+function clearAll() {
+  if (!confirm('ހުރިހާ ކުރެހުމެއް ފޮހެލަންވީތޯ؟')) return;
+  pushUndo();
+  state.entities = [];
+  state.selectedId = null;
+  draft = [];
+  saveLocal();
+  render();
+  toast('މުޅި ޞަފްޙާ ސާފުކުރެވިއްޖެ');
+}
+
+function handleCmd(ev) {
+  if (ev.key === 'Enter') runCmdText();
+}
+
+function runCmdText() {
+  const inp = document.getElementById('cmdInput');
+  const raw = inp.value.trim().toLowerCase();
+  if (!raw) return;
+  inp.value = '';
+  const parts = raw.split(/[\s,x×]+/);
+  const cmd = parts[0];
+
+  if (cmd === 'l' || cmd === 'line' || cmd === 'ރޮނގު') {
+    if (parts[1]) {
+      const len = parseFloat(parts[1]);
+      if (!isNaN(len)) {
+        pushUndo();
+        state.entities.push({ id: Date.now(), type: 'line', layer: state.activeLayer, x1: 0, y1: 0, x2: len, y2: 0 });
+        saveLocal(); zoomFit(); toast(`${len} ${unitDv()} ގެ ރޮނގެއް ކުރެހިއްޖެ`); return;
+      }
+    }
+    setTool('line');
+  } else if (cmd === 'pl' || cmd === 'pline' || cmd === 'ގުޅޭ') setTool('pline');
+  else if (cmd === 'rec' || cmd === 'rect' || cmd === 'ހަތަރެސްކަން') {
+    if (parts[1] && parts[2]) {
+      const w = parseFloat(parts[1]), h = parseFloat(parts[2]);
+      if (!isNaN(w) && !isNaN(h)) {
+        pushUndo();
+        state.entities.push({ id: Date.now(), type: 'rect', layer: state.activeLayer, x1: -w / 2, y1: -h / 2, x2: w / 2, y2: h / 2 });
+        saveLocal(); zoomFit(); toast(`${w}×${h} ${unitDv()} ގެ ހަތަރެސްކަނެއް ކުރެހިއްޖެ`); return;
+      }
+    }
+    setTool('rect');
+  } else if (cmd === 'c' || cmd === 'circle' || cmd === 'ވަށްބުރު') {
+    if (parts[1]) {
+      const dia = parseFloat(parts[1]);
+      if (!isNaN(dia)) {
+        pushUndo();
+        state.entities.push({ id: Date.now(), type: 'circle', layer: state.activeLayer, cx: 0, cy: 0, r: dia / 2 });
+        saveLocal(); zoomFit(); toast(`${dia} ${unitDv()} ގެ ވަށްބުރެއް ކުރެހިއްޖެ`); return;
+      }
+    }
+    setTool('circle');
+  } else if (cmd === 'a' || cmd === 'arc' || cmd === 'ދުނި') setTool('arc');
+  else if (cmd === 'dim' || cmd === 'މިން') setTool('dim');
+  else if (cmd === 'm' || cmd === 'move' || cmd === 'ތަން') setTool('move');
+  else if (cmd === 'co' || cmd === 'copy' || cmd === 'ކޮޕީ') setTool('copy');
+  else if (cmd === 'o' || cmd === 'offset' || cmd === 'ބޯމިން') offsetSelected();
+  else if (cmd === 'z' || cmd === 'undo' || cmd === 'ފަހަތަށް') undo();
+  else toast('މިސާލު: ހަތަރެސްކަން 45 45 ނުވަތަ ވަށްބުރު 14');
+}
+
+function zoomBy(f) {
+  cam.scale = Math.max(1, Math.min(200, cam.scale * f));
+  render();
+}
+
+function zoomFit() {
+  if (!state.entities.length) { cam = { x: 0, y: 0, scale: 10 }; render(); return; }
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  getAllVertices().forEach(v => {
+    minX = Math.min(minX, v.x); minY = Math.min(minY, v.y);
+    maxX = Math.max(maxX, v.x); maxY = Math.max(maxY, v.y);
+  });
+  if (!isFinite(minX)) return;
+  cam.x = (minX + maxX) / 2;
+  cam.y = (minY + maxY) / 2;
+  const span = Math.max(maxX - minX, maxY - minY, 5);
+  cam.scale = Math.min(canvas.width, canvas.height) / (span * 1.4);
+  render();
+}
+
+function getPos(ev) {
+  const r = canvas.getBoundingClientRect();
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+}
+
+canvas.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  zoomBy(ev.deltaY < 0 ? 1.15 : 0.87);
+}, { passive: false });
+
+canvas.addEventListener('pointerdown', ev => {
+  const p = getPos(ev);
+  if (state.tool === 'pan' || ev.button === 1) {
+    isPanning = true;
+    panStart = { x: p.x, y: p.y, cx: cam.x, cy: cam.y };
+    return;
+  }
+  const snapped = computeSnap(s2w(p.x, p.y));
+  cursorWorld = snapped;
+  commitPoint(snapped);
+});
+
+canvas.addEventListener('pointermove', ev => {
+  const p = getPos(ev);
+  if (isPanning) {
+    cam.x = panStart.cx - (p.x - panStart.x) / cam.scale;
+    cam.y = panStart.cy + (p.y - panStart.y) / cam.scale;
+    render();
+    return;
+  }
+  cursorWorld = computeSnap(s2w(p.x, p.y));
+  document.getElementById('coordHud').innerHTML = `X: <b>${cursorWorld.x.toFixed(2)}</b> | Y: <b>${cursorWorld.y.toFixed(2)}</b> ${unitDv()}`;
+  if (draft.length > 0) {
+    const p0 = draft[draft.length - 1];
+    const d = Math.hypot(cursorWorld.x - p0.x, cursorWorld.y - p0.y);
+    const a = (Math.atan2(cursorWorld.y - p0.y, cursorWorld.x - p0.x) * 180 / Math.PI + 360) % 360;
+    document.getElementById('liveHud').innerHTML = `ދިގުމިން: <b>${d.toFixed(2)}</b> ${unitDv()} | އޭންގަލް: <b>${a.toFixed(1)}°</b>`;
+  }
+  render();
+});
+
+canvas.addEventListener('pointerup', () => { isPanning = false; });
+
+canvas.addEventListener('touchstart', ev => {
+  if (ev.touches.length === 2) {
+    isPanning = true;
+    const t0 = ev.touches[0], t1 = ev.touches[1];
+    pinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    panStart = { x: (t0.clientX + t1.clientX) / 2, y: (t0.clientY + t1.clientY) / 2, cx: cam.x, cy: cam.y, scale: cam.scale };
+  }
+}, { passive: true });
+
+canvas.addEventListener('touchmove', ev => {
+  if (ev.touches.length === 2 && isPanning) {
+    const t0 = ev.touches[0], t1 = ev.touches[1];
+    const nd = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    const mx = (t0.clientX + t1.clientX) / 2, my = (t0.clientY + t1.clientY) / 2;
+    cam.scale = Math.max(1, Math.min(200, panStart.scale * (nd / pinchDist)));
+    cam.x = panStart.cx - (mx - panStart.x) / cam.scale;
+    cam.y = panStart.cy + (my - panStart.y) / cam.scale;
+    render();
+  }
+}, { passive: true });
+
+function drawGrid() {
+  const step = cam.scale > 25 ? 1 : (cam.scale < 4 ? 10 : 5);
+  const tl = s2w(0, 0), br = s2w(canvas.width, canvas.height);
+  const x0 = Math.floor(tl.x / step) * step;
+  const y0 = Math.floor(br.y / step) * step;
+
+  ctx.lineWidth = 1;
+  for (let x = x0; x <= br.x; x += step) {
+    const sx = w2s(x, 0).x;
+    ctx.strokeStyle = Math.abs(x) < 1e-6 ? '#1d4ed8' : (x % (step * 5) === 0 ? '#1e293b' : '#0f172a');
+    ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, canvas.height); ctx.stroke();
+  }
+  for (let y = y0; y <= tl.y; y += step) {
+    const sy = w2s(0, y).y;
+    ctx.strokeStyle = Math.abs(y) < 1e-6 ? '#b91c1c' : (y % (step * 5) === 0 ? '#1e293b' : '#0f172a');
+    ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(canvas.width, sy); ctx.stroke();
+  }
+}
+
+function drawEntity(e, isPreview = false) {
+  const col = isPreview ? '#38bdf8' : (e.id === state.selectedId ? '#22c55e' : (state.layers[e.layer]?.color || '#fff'));
+  ctx.strokeStyle = col;
+  ctx.fillStyle = col;
+  ctx.lineWidth = (e.id === state.selectedId) ? 2.6 : 1.8;
+  ctx.setLineDash(isPreview ? [5, 5] : []);
+
+  if (e.type === 'line' || e.type === 'dim') {
+    const a = w2s(e.x1, e.y1), b = w2s(e.x2, e.y2);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    if (e.type === 'dim') {
+      const dist = Math.hypot(e.x2 - e.x1, e.y2 - e.y1).toFixed(2) + ' ' + unitDv();
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(dist, (a.x + b.x) / 2 + 4, (a.y + b.y) / 2 - 6);
+    }
+  } else if (e.type === 'rect') {
+    const a = w2s(e.x1, e.y1), b = w2s(e.x2, e.y2);
+    ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+  } else if (e.type === 'circle') {
+    const c = w2s(e.cx, e.cy);
+    ctx.beginPath(); ctx.arc(c.x, c.y, e.r * cam.scale, 0, Math.PI * 2); ctx.stroke();
+  } else if (e.type === 'arc') {
+    const c = w2s(e.cx, e.cy);
+    ctx.beginPath(); ctx.arc(c.x, c.y, e.r * cam.scale, -e.a1, -e.a2, true); ctx.stroke();
+  } else if (e.type === 'pline') {
+    if (e.pts.length < 2) return;
+    ctx.beginPath();
+    e.pts.forEach((p, i) => {
+      const s = w2s(p.x, p.y);
+      if (i === 0) ctx.moveTo(s.x, s.y); else ctx.lineTo(s.x, s.y);
+    });
+    ctx.stroke();
+  } else if (e.type === 'text') {
+    const s = w2s(e.x, e.y);
+    ctx.font = 'bold 14px sans-serif';
+    ctx.fillText(e.text, s.x, s.y);
+  }
+  ctx.setLineDash([]);
+}
+
+function render() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  drawGrid();
+
+  state.entities.forEach(e => {
+    if (state.layers[e.layer]?.visible) drawEntity(e, false);
+  });
+
+  if (iactGuides.length) {
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    iactGuides.forEach(g => {
+      const a = w2s(g.x1, g.y1), b = w2s(g.x2, g.y2);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    });
+    ctx.setLineDash([]);
+  }
+
+  if (draft.length > 0) {
+    const p0 = draft[draft.length - 1];
+    const p1 = cursorWorld;
+    if (state.tool === 'line' || state.tool === 'dim') {
+      drawEntity({ type: state.tool, x1: p0.x, y1: p0.y, x2: p1.x, y2: p1.y }, true);
+    } else if (state.tool === 'rect') {
+      drawEntity({ type: 'rect', x1: p0.x, y1: p0.y, x2: p1.x, y2: p1.y }, true);
+    } else if (state.tool === 'circle') {
+      drawEntity({ type: 'circle', cx: p0.x, cy: p0.y, r: Math.hypot(p1.x - p0.x, p1.y - p0.y) }, true);
+    } else if (state.tool === 'pline') {
+      drawEntity({ type: 'pline', pts: [...draft, p1] }, true);
+    } else if (state.tool === 'arc' && draft.length >= 1) {
+      const c = draft[0];
+      const r = Math.hypot(draft[1]?.x - c.x || p1.x - c.x, draft[1]?.y - c.y || p1.y - c.y);
+      drawEntity({ type: 'circle', cx: c.x, cy: c.y, r }, true);
+    }
+  }
+
+  if (activeSnap) {
+    const s = w2s(activeSnap.x, activeSnap.y);
+    ctx.strokeStyle = '#22c55e';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(s.x - 5, s.y - 5, 10, 10);
+  }
+}
+
+function downloadFile(filename, content, mime) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], { type: mime }));
+  a.download = filename;
+  a.click();
+}
+
+function exportDXF() {
+  let dxf = "0\nSECTION\n2\nENTITIES\n";
+  state.entities.forEach(e => {
+    if (e.type === 'line' || e.type === 'dim') {
+      dxf += `0\nLINE\n8\n${e.layer}\n10\n${e.x1}\n20\n${e.y1}\n30\n0\n11\n${e.x2}\n21\n${e.y2}\n31\n0\n`;
+    } else if (e.type === 'circle') {
+      dxf += `0\nCIRCLE\n8\n${e.layer}\n10\n${e.cx}\n20\n${e.cy}\n30\n0\n40\n${e.r}\n`;
+    } else if (e.type === 'rect') {
+      const pts = [[e.x1,e.y1],[e.x2,e.y1],[e.x2,e.y2],[e.x1,e.y2],[e.x1,e.y1]];
+      for (let i = 0; i < 4; i++) {
+        dxf += `0\nLINE\n8\n${e.layer}\n10\n${pts[i][0]}\n20\n${pts[i][1]}\n30\n0\n11\n${pts[i+1][0]}\n21\n${pts[i+1][1]}\n31\n0\n`;
+      }
+    } else if (e.type === 'pline') {
+      for (let i = 1; i < e.pts.length; i++) {
+        dxf += `0\nLINE\n8\n${e.layer}\n10\n${e.pts[i-1].x}\n20\n${e.pts[i-1].y}\n30\n0\n11\n${e.pts[i].x}\n21\n${e.pts[i].y}\n31\n0\n`;
+      }
+    } else if (e.type === 'text') {
+      dxf += `0\nTEXT\n8\n${e.layer}\n10\n${e.x}\n20\n${e.y}\n30\n0\n40\n1.0\n1\n${e.text}\n`;
+    }
+  });
+  dxf += "0\nENDSEC\n0\nEOF\n";
+  downloadFile('IACT_CAD_Drawing.dxf', dxf, 'application/dxf');
+  toast('DXF ފައިލް ޑައުންލޯޑް ވެއްޖެ');
+}
+
+function exportSVG() {
+  let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-60 -60 120 120" style="background:#090d16">\n`;
+  state.entities.forEach(e => {
+    const c = state.layers[e.layer]?.color || '#38bdf8';
+    if (e.type === 'line' || e.type === 'dim') {
+      svg += `<line x1="${e.x1}" y1="${-e.y1}" x2="${e.x2}" y2="${-e.y2}" stroke="${c}" stroke-width="0.3"/>\n`;
+    } else if (e.type === 'circle') {
+      svg += `<circle cx="${e.cx}" cy="${-e.cy}" r="${e.r}" fill="none" stroke="${c}" stroke-width="0.3"/>\n`;
+    } else if (e.type === 'rect') {
+      svg += `<rect x="${Math.min(e.x1,e.x2)}" y="${-Math.max(e.y1,e.y2)}" width="${Math.abs(e.x2-e.x1)}" height="${Math.abs(e.y2-e.y1)}" fill="none" stroke="${c}" stroke-width="0.3"/>\n`;
+    }
+  });
+  svg += `</svg>`;
+  downloadFile('IACT_CAD_Drawing.svg', svg, 'image/svg+xml');
+  toast('SVG ފޮޓޯ ޑައުންލޯޑް ވެއްޖެ');
+}
+
+function saveJSON() {
+  downloadFile('IACT_CAD_Project.json', JSON.stringify(state, null, 2), 'application/json');
+}
+
+function loadJSON(ev) {
+  const f = ev.target.files[0];
+  if (!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const parsed = JSON.parse(r.result);
+      if (parsed && Array.isArray(parsed.entities)) {
+        state.entities = parsed.entities;
+        saveLocal(); zoomFit(); toast('ޕްރޮޖެކްޓް ހުޅުވިއްޖެ');
+      }
+    } catch (e) { toast('ފައިލް ރަނގަޅެއް ނޫން'); }
+  };
+  r.readAsText(f);
+}
+
+loadLocal();
+resize();
+</script>
+</body>
+</html>
+"""
+
+class CADHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(HTML.encode("utf-8"))
+    def log_message(self, *a):
+        pass
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 8080))
+    print(f"IACT-CAD running on port {port}")
+    HTTPServer(("0.0.0.0", port), CADHandler).serve_forever()
