@@ -6,7 +6,7 @@ HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>IACT-CAD ސްޓޫޑިއޯ v1.0</title>
+<title>IACT-CAD ސްޓޫޑިއޯ v2.0 (2D / 3D / BOQ / 4D)</title>
 <style>
   :root {
     --bg: #0b0f19;
@@ -17,6 +17,7 @@ HTML = r"""<!DOCTYPE html>
     --accent2: #22c55e;
     --warn: #f59e0b;
     --danger: #ef4444;
+    --purple: #c084fc;
     --text: #f8fafc;
     --muted: #94a3b8;
   }
@@ -41,6 +42,8 @@ HTML = r"""<!DOCTYPE html>
   }
   button.active { background: #0284c7; border-color: var(--accent); color: #fff; box-shadow: 0 0 8px rgba(56,189,248,0.4); }
   button.green { background: #15803d; border-color: var(--accent2); }
+  button.warn { background: #b45309; border-color: var(--warn); }
+  button.purple { background: #6b21a8; border-color: var(--purple); }
   button.danger { background: #991b1b; border-color: var(--danger); }
   .cmd-bar {
     background: #090d16; border-bottom: 1px solid var(--border);
@@ -57,6 +60,38 @@ HTML = r"""<!DOCTYPE html>
   }
   .main { display: flex; flex: 1; position: relative; overflow: hidden; }
   canvas { flex: 1; display: block; touch-action: none; cursor: crosshair; background: #070b14; }
+  #view3d {
+    position: absolute; inset: 0; display: none; flex-direction: column;
+    background: #070b14; z-index: 19;
+  }
+  #view3d.active { display: flex; }
+  #canvas3d { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+  .panel3d-top {
+    position: absolute; top: 10px; left: 10px; right: 10px;
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 8px; flex-wrap: wrap; pointer-events: none; z-index: 21;
+  }
+  .panel3d-top > * { pointer-events: auto; }
+  .panel4d-bar {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    width: min(94%, 560px); background: rgba(15, 23, 42, 0.96);
+    border: 1px solid var(--purple); border-radius: 12px; padding: 10px 14px;
+    z-index: 22; box-shadow: 0 8px 24px rgba(0,0,0,0.65);
+  }
+  .stage-btns { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 8px; }
+  .stage-btns button { flex: 1; min-width: 72px; font-size: 0.72rem; padding: 5px 6px; }
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.72);
+    display: none; justify-content: center; align-items: center; z-index: 40; padding: 14px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-card {
+    width: min(96%, 540px); max-height: 85vh; overflow-y: auto;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+  }
+  .boq-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.82rem; }
+  .boq-table th, .boq-table td { border: 1px solid var(--border); padding: 7px 8px; text-align: right; }
+  .boq-table th { background: var(--panel2); color: var(--accent); }
   .hud-top {
     position: absolute; top: 8px; left: 8px; right: 8px;
     display: flex; justify-content: space-between; pointer-events: none; gap: 6px; flex-wrap: wrap;
@@ -96,9 +131,9 @@ HTML = r"""<!DOCTYPE html>
   }
   .swatch { width: 12px; height: 12px; border-radius: 50%; display: inline-block; margin-left: 6px; }
   #toast {
-    position: absolute; top: 44px; left: 50%; transform: translateX(-50%);
+    position: fixed; top: 54px; left: 50%; transform: translateX(-50%);
     background: #0284c7; color: #fff; padding: 5px 14px; border-radius: 99px;
-    font-size: 0.78rem; font-weight: 700; opacity: 0; transition: opacity 0.2s; pointer-events: none; z-index: 30;
+    font-size: 0.78rem; font-weight: 700; opacity: 0; transition: opacity 0.2s; pointer-events: none; z-index: 50;
     white-space: nowrap;
   }
 </style>
@@ -106,8 +141,11 @@ HTML = r"""<!DOCTYPE html>
 <body>
 
 <header>
-  <div class="brand">📐 IACT-CAD <span>v1.0</span></div>
+  <div class="brand">📐 IACT-CAD <span>v2.0</span></div>
   <div class="top-actions">
+    <button id="btn3dToggle" class="active" onclick="open3DView(false)">🧊 3D ބަލާ</button>
+    <button class="purple" onclick="open3DView(true)">⏳ 4D ތަރުތީބު</button>
+    <button class="warn" onclick="openBOQ()">📊 ތަކެތީގެ ހިސާބު</button>
     <button onclick="toggleDrawer()">📚 ފަށަލަތައް</button>
     <button id="btnUnit" onclick="toggleUnit()">މިން: ފޫޓު</button>
     <button id="btnSnap" class="active" onclick="toggleFlag('osnap','btnSnap')">🧲 އޮޓޯ-ގުޅުވުން</button>
@@ -165,6 +203,41 @@ HTML = r"""<!DOCTYPE html>
 
   <canvas id="cad"></canvas>
 
+  <div id="view3d">
+    <div class="panel3d-top">
+      <div class="pill" id="info3d">3D / 4D އިމާރާތް — އިނގިލިން އަނބުރާ ބައްލަވާ</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <span class="pill" style="padding:3px 8px;">
+          ފާރު އުސްމިން:
+          <input id="wallHeightInp" type="number" min="3" max="40" step="0.5" value="10"
+            style="width:54px;background:#090d16;color:#fff;border:1px solid var(--border);border-radius:4px;padding:2px 4px;direction:ltr;"
+            onchange="render3D()">
+        </span>
+        <button class="warn" onclick="openBOQ()">📊 ތަކެތީގެ ހިސާބު</button>
+        <button class="danger" onclick="close3DView()">✕ 2D ކުރެހުމަށް</button>
+      </div>
+    </div>
+
+    <canvas id="canvas3d"></canvas>
+
+    <div class="panel4d-bar" id="panel4d">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <b style="color:var(--purple);font-size:0.86rem;">⏳ 4D މަސައްކަތުގެ ތަރުތީބު</b>
+        <span id="stageLabel4d" style="font-size:0.8rem;color:var(--accent2);font-weight:700;">100% — ފުރިހަމަ 3D</span>
+      </div>
+      <input id="slider4d" type="range" min="0" max="100" value="100"
+        style="width:100%;margin-top:8px;accent-color:var(--purple);"
+        oninput="setProgress4D(this.value)">
+      <div class="stage-btns">
+        <button onclick="setProgress4D(0)">0% ހުސްބިން</button>
+        <button onclick="setProgress4D(25)">25% ބިންގާ</button>
+        <button onclick="setProgress4D(50)">50% ތަނބު</button>
+        <button onclick="setProgress4D(80)">80% ފާރުތައް</button>
+        <button class="green" onclick="setProgress4D(100)">100% ފުރިހަމަ</button>
+      </div>
+    </div>
+  </div>
+
   <div class="zoom-pad">
     <button onclick="zoomBy(1.25)">+</button>
     <button onclick="zoomBy(0.8)">−</button>
@@ -178,6 +251,19 @@ HTML = r"""<!DOCTYPE html>
     <input id="precAng" type="number" step="any" placeholder="0">
     <button class="green" onclick="applyPrecision()">ރަނގަޅު</button>
     <button onclick="cancelDraft()">✕</button>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="boqModal">
+  <div class="modal-card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <b style="color:var(--warn);font-size:0.95rem;">📊 ތަކެތީގެ ލަފާކުރެވޭ ހިސާބު (BOQ)</b>
+      <button onclick="closeBOQ()">✕</button>
+    </div>
+    <p style="color:var(--muted);font-size:0.78rem;margin:6px 0 0;">
+      ކުރަހާފައިވާ ރޮނގުތަކާއި، ހަތަރެސްކަންތަކާއި، ވަށްބުރުތަކުގެ ދިގުމިނަށާއި ފާރުގެ އުސްމިނަށް ބަލައި ތައްޔާރުކޮށްފައިވާ ލަފާކުރެވޭ ހިސާބެވެ.
+    </p>
+    <div id="boqContent"></div>
   </div>
 </div>
 
@@ -213,6 +299,17 @@ let isPanning = false;
 let panStart = { x: 0, y: 0 };
 let pinchDist = 0;
 
+let view3dState = {
+  open: false,
+  yaw: 0.65,
+  pitch: 0.48,
+  dist: 75,
+  progress4d: 100,
+  dragging: false,
+  lastX: 0,
+  lastY: 0
+};
+
 function unitDv() {
   return state.unit === 'ft' ? 'ފޫޓު' : 'މީޓަރު';
 }
@@ -226,12 +323,12 @@ function toast(msg) {
 }
 
 function saveLocal() {
-  try { localStorage.setItem('iact_cad_v1', JSON.stringify(state)); } catch (e) {}
+  try { localStorage.setItem('iact_cad_v2', JSON.stringify(state)); } catch (e) {}
 }
 
 function loadLocal() {
   try {
-    const raw = localStorage.getItem('iact_cad_v1');
+    const raw = localStorage.getItem('iact_cad_v2') || localStorage.getItem('iact_cad_v1');
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.entities)) {
@@ -265,6 +362,12 @@ function undo() {
 function resize() {
   canvas.width = canvas.parentElement.clientWidth;
   canvas.height = canvas.parentElement.clientHeight;
+  const c3 = document.getElementById('canvas3d');
+  if (c3 && view3dState.open) {
+    c3.width = c3.parentElement.clientWidth;
+    c3.height = c3.parentElement.clientHeight;
+    render3D();
+  }
   render();
 }
 window.addEventListener('resize', resize);
@@ -556,7 +659,7 @@ function selectAt(pt) {
     if (e.type === 'line' || e.type === 'dim') {
       if (distToSeg(pt, { x: e.x1, y: e.y1 }, { x: e.x2, y: e.y2 }) < tol) { found = e.id; break; }
     } else if (e.type === 'rect') {
-            const c = [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y1 }, { x: e.x2, y: e.y2 }, { x: e.x1, y: e.y2 }];
+      const c = [{ x: e.x1, y: e.y1 }, { x: e.x2, y: e.y1 }, { x: e.x2, y: e.y2 }, { x: e.x1, y: e.y2 }];
       for (let j = 0; j < 4; j++) {
         if (distToSeg(pt, c[j], c[(j + 1) % 4]) < tol) { found = e.id; break; }
       }
@@ -870,6 +973,259 @@ function render() {
     ctx.lineWidth = 2;
     ctx.strokeRect(s.x - 5, s.y - 5, 10, 10);
   }
+}
+
+/* --- 3D & 4D ENGINE --- */
+function open3DView(show4dBar) {
+  view3dState.open = true;
+  if (show4dBar) view3dState.progress4d = 0;
+  else view3dState.progress4d = 100;
+  document.getElementById('slider4d').value = view3dState.progress4d;
+  document.getElementById('view3d').classList.add('active');
+  document.getElementById('panel4d').style.display = show4dBar ? 'block' : 'none';
+  const c3 = document.getElementById('canvas3d');
+  c3.width = c3.parentElement.clientWidth;
+  c3.height = c3.parentElement.clientHeight;
+  update4DLabel();
+  render3D();
+}
+
+function close3DView() {
+  view3dState.open = false;
+  document.getElementById('view3d').classList.remove('active');
+  render();
+}
+
+function setProgress4D(val) {
+  view3dState.progress4d = Math.max(0, Math.min(100, Number(val)));
+  document.getElementById('slider4d').value = view3dState.progress4d;
+  update4DLabel();
+  render3D();
+}
+
+function update4DLabel() {
+  const p = view3dState.progress4d;
+  let stage = 'ފުރިހަމަ 3D';
+  if (p === 0) stage = 'ހުސްބިން (0%)';
+  else if (p <= 25) stage = 'ބިންގާ / ފައުންޑޭޝަން';
+  else if (p <= 55) stage = 'ތަނބުތަކާއި އޮނިގަނޑު';
+  else if (p < 100) stage = 'ފާރުތައް އުފުލުން';
+  document.getElementById('stageLabel4d').textContent = `${p}% — ${stage}`;
+}
+
+function project3D(x, y, z, cx, cy, w, h) {
+  const dx = x - cx;
+  const dy = y - cy;
+  const dz = z;
+
+  const cosY = Math.cos(view3dState.yaw);
+  const sinY = Math.sin(view3dState.yaw);
+  const rx = dx * cosY - dy * sinY;
+  const ry = dx * sinY + dy * cosY;
+
+  const cosP = Math.cos(view3dState.pitch);
+  const sinP = Math.sin(view3dState.pitch);
+  const py = ry * cosP - dz * sinP;
+  const pz = ry * sinP + dz * cosP;
+
+  const fov = Math.min(w, h) * 0.9;
+  const depth = Math.max(20, view3dState.dist + py);
+  const scale = fov / depth;
+
+  return {
+    sx: w / 2 + rx * scale,
+    sy: h / 2 - pz * scale
+  };
+}
+
+function draw3DSegment(ctx3, x1, y1, z1, x2, y2, z2, cx, cy, w, h, color, lineWidth = 2) {
+  const a = project3D(x1, y1, z1, cx, cy, w, h);
+  const b = project3D(x2, y2, z2, cx, cy, w, h);
+  ctx3.strokeStyle = color;
+  ctx3.lineWidth = lineWidth;
+  ctx3.beginPath();
+  ctx3.moveTo(a.sx, a.sy);
+  ctx3.lineTo(b.sx, b.sy);
+  ctx3.stroke();
+}
+
+function draw3DWallQuad(ctx3, x1, y1, x2, y2, zBot, zTop, cx, cy, w, h, fillColor, strokeColor) {
+  if (zTop <= zBot) return;
+  const p1 = project3D(x1, y1, zBot, cx, cy, w, h);
+  const p2 = project3D(x2, y2, zBot, cx, cy, w, h);
+  const p3 = project3D(x2, y2, zTop, cx, cy, w, h);
+  const p4 = project3D(x1, y1, zTop, cx, cy, w, h);
+
+  ctx3.fillStyle = fillColor;
+  ctx3.strokeStyle = strokeColor;
+  ctx3.lineWidth = 1.4;
+  ctx3.beginPath();
+  ctx3.moveTo(p1.sx, p1.sy);
+  ctx3.lineTo(p2.sx, p2.sy);
+  ctx3.lineTo(p3.sx, p3.sy);
+  ctx3.lineTo(p4.sx, p4.sy);
+  ctx3.closePath();
+  ctx3.fill();
+  ctx3.stroke();
+}
+
+function render3D() {
+  const c3 = document.getElementById('canvas3d');
+  if (!c3 || !view3dState.open) return;
+  const ctx3 = c3.getContext('2d');
+  const w = c3.width, h = c3.height;
+  ctx3.clearRect(0, 0, w, h);
+
+  const wallH = Math.max(2, parseFloat(document.getElementById('wallHeightInp')?.value || '10'));
+  const p4 = view3dState.progress4d / 100;
+
+  let minX = -25, minY = -25, maxX = 25, maxY = 25;
+  const verts = getAllVertices();
+  if (verts.length) {
+    minX = Infinity; minY = Infinity; maxX = -Infinity; maxY = -Infinity;
+    verts.forEach(v => {
+      minX = Math.min(minX, v.x); minY = Math.min(minY, v.y);
+      maxX = Math.max(maxX, v.x); maxY = Math.max(maxY, v.y);
+    });
+  }
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  // Ground grid
+  ctx3.strokeStyle = '#131c2e';
+  ctx3.lineWidth = 1;
+  for (let gx = Math.floor(cx - 35); gx <= Math.ceil(cx + 35); gx += 5) {
+    draw3DSegment(ctx3, gx, cy - 35, 0, gx, cy + 35, 0, cx, cy, w, h, '#131c2e', 1);
+  }
+  for (let gy = Math.floor(cy - 35); gy <= Math.ceil(cy + 35); gy += 5) {
+    draw3DSegment(ctx3, cx - 35, gy, 0, cx + 35, gy, 0, cx, cy, w, h, '#131c2e', 1);
+  }
+
+  // 4D Stage 1 (0% - 25%): Base / Foundation slab
+  const baseFactor = Math.min(1, p4 / 0.25);
+  if (baseFactor > 0) {
+    const slabZ = 0.4 * baseFactor;
+    draw3DWallQuad(ctx3, minX, minY, maxX, minY, 0, slabZ, cx, cy, w, h, 'rgba(34,197,94,0.22)', '#22c55e');
+    draw3DWallQuad(ctx3, maxX, minY, maxX, maxY, 0, slabZ, cx, cy, w, h, 'rgba(34,197,94,0.22)', '#22c55e');
+    draw3DWallQuad(ctx3, maxX, maxY, minX, maxY, 0, slabZ, cx, cy, w, h, 'rgba(34,197,94,0.22)', '#22c55e');
+    draw3DWallQuad(ctx3, minX, maxY, minX, minY, 0, slabZ, cx, cy, w, h, 'rgba(34,197,94,0.22)', '#22c55e');
+  }
+
+  // 4D Stage 2 (25% - 55%): Structural columns
+  const colFactor = Math.max(0, Math.min(1, (p4 - 0.25) / 0.30));
+  if (colFactor > 0) {
+    const ch = wallH * colFactor;
+    const cols = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]];
+    cols.forEach(([x, y]) => {
+      draw3DSegment(ctx3, x, y, 0, x, y, ch, cx, cy, w, h, '#f59e0b', 4);
+    });
+  }
+
+  // 4D Stage 3 (55% - 100%): Walls & circular elements
+  const wallFactor = Math.max(0, Math.min(1, (p4 - 0.55) / 0.45));
+  if (wallFactor > 0) {
+    const curH = wallH * wallFactor;
+    state.entities.forEach(e => {
+      if (!state.layers[e.layer]?.visible) return;
+      const col = state.layers[e.layer]?.color || '#38bdf8';
+      const fill = 'rgba(56, 189, 248, 0.16)';
+
+      if (e.type === 'line') {
+        draw3DWallQuad(ctx3, e.x1, e.y1, e.x2, e.y2, 0, curH, cx, cy, w, h, fill, col);
+      } else if (e.type === 'rect') {
+        const pts = [
+          [e.x1, e.y1], [e.x2, e.y1],
+          [e.x2, e.y2], [e.x1, e.y2]
+        ];
+        for (let i = 0; i < 4; i++) {
+          const [ax, ay] = pts[i];
+          const [bx, by] = pts[(i + 1) % 4];
+          draw3DWallQuad(ctx3, ax, ay, bx, by, 0, curH, cx, cy, w, h, fill, col);
+        }
+      } else if (e.type === 'circle') {
+        const segs = 28;
+        for (let i = 0; i < segs; i++) {
+          const a1 = (i / segs) * Math.PI * 2;
+          const a2 = ((i + 1) / segs) * Math.PI * 2;
+          const x1 = e.cx + e.r * Math.cos(a1), y1 = e.cy + e.r * Math.sin(a1);
+          const x2 = e.cx + e.r * Math.cos(a2), y2 = e.cy + e.r * Math.sin(a2);
+          draw3DWallQuad(ctx3, x1, y1, x2, y2, 0, curH, cx, cy, w, h, fill, col);
+        }
+      } else if (e.type === 'pline') {
+        for (let i = 1; i < e.pts.length; i++) {
+          draw3DWallQuad(ctx3, e.pts[i - 1].x, e.pts[i - 1].y, e.pts[i].x, e.pts[i].y, 0, curH, cx, cy, w, h, fill, col);
+        }
+      }
+    });
+  }
+}
+
+const c3El = document.getElementById('canvas3d');
+c3El.addEventListener('pointerdown', ev => {
+  view3dState.dragging = true;
+  view3dState.lastX = ev.clientX;
+  view3dState.lastY = ev.clientY;
+});
+c3El.addEventListener('pointermove', ev => {
+  if (!view3dState.dragging) return;
+  const dx = ev.clientX - view3dState.lastX;
+  const dy = ev.clientY - view3dState.lastY;
+  view3dState.lastX = ev.clientX;
+  view3dState.lastY = ev.clientY;
+  view3dState.yaw += dx * 0.012;
+  view3dState.pitch = Math.max(-1.2, Math.min(1.3, view3dState.pitch + dy * 0.012));
+  render3D();
+});
+c3El.addEventListener('pointerup', () => { view3dState.dragging = false; });
+c3El.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  view3dState.dist = Math.max(20, Math.min(220, view3dState.dist + (ev.deltaY > 0 ? 8 : -8)));
+  render3D();
+}, { passive: false });
+
+/* --- BOQ (MATERIAL ESTIMATION) --- */
+function openBOQ() {
+  const wallH = Math.max(2, parseFloat(document.getElementById('wallHeightInp')?.value || '10'));
+  let totalLen = 0;
+
+  state.entities.forEach(e => {
+    if (!state.layers[e.layer]?.visible) return;
+    if (e.type === 'line') {
+      totalLen += Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+    } else if (e.type === 'rect') {
+      totalLen += 2 * (Math.abs(e.x2 - e.x1) + Math.abs(e.y2 - e.y1));
+    } else if (e.type === 'circle') {
+      totalLen += 2 * Math.PI * e.r;
+    } else if (e.type === 'pline') {
+      for (let i = 1; i < e.pts.length; i++) {
+        totalLen += Math.hypot(e.pts[i].x - e.pts[i - 1].x, e.pts[i].y - e.pts[i - 1].y);
+      }
+    }
+  });
+
+  const u = unitDv();
+  const wallArea = totalLen * wallH;
+  // Standard masonry estimation per sq.ft / sq.m
+  const blocks = Math.ceil(wallArea * 1.15);
+  const cementBags = Math.ceil(wallArea * 0.08);
+  const sandCubic = (wallArea * 0.014).toFixed(2);
+
+  document.getElementById('boqContent').innerHTML = `
+    <table class="boq-table">
+      <tr><th>ބާވަތް</th><th>މިންވަރު</th></tr>
+      <tr><td>ޖުމްލަ ފާރު / ރޮނގުގެ ދިގުމިން</td><td><b>${totalLen.toFixed(2)}</b> ${u}</td></tr>
+      <tr><td>ފާރުގެ އުސްމިން</td><td><b>${wallH.toFixed(2)}</b> ${u}</td></tr>
+      <tr><td>ޖުމްލަ ފާރު އޭރިއާ</td><td><b>${wallArea.toFixed(2)}</b> އަކަ ${u}</td></tr>
+      <tr><td>ލަފާކުރެވޭ ގައު (15% އިތުރާއެކު)</td><td><b>${blocks.toLocaleString()}</b> ގައު</td></tr>
+      <tr><td>ލަފާކުރެވޭ ސިމެންތި</td><td><b>${cementBags.toLocaleString()}</b> ބަސްތާ</td></tr>
+      <tr><td>ލަފާކުރެވޭ ވެލި</td><td><b>${sandCubic}</b> ކިއުބިކް ${u}</td></tr>
+    </table>
+  `;
+  document.getElementById('boqModal').classList.add('open');
+}
+
+function closeBOQ() {
+  document.getElementById('boqModal').classList.remove('open');
 }
 
 function downloadFile(filename, content, mime) {
